@@ -37,3 +37,15 @@ tmp/
 # Local / studio-specific files
 path_mappings.json
 .claude/
+
+# GUI test renders
+gui_test_output/
+
+# graphify: share the graph and report, keep caches and machine-local state out
+graphify-out/cache/
+graphify-out/.graphify_*
+graphify-out/cost.json
+graphify-out/manifest.json
+
+# JustKey default render output folders (<clip>_JustKey next to the clip)
+*_JustKey/
