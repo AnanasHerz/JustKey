@@ -117,6 +117,10 @@ class JobQueue(QObject):
         proc.setWorkingDirectory(str(options.REPO_ROOT))
         env = QProcessEnvironment.systemEnvironment()
         env.insert("PYTHONUNBUFFERED", "1")
+        # Fragmentation makes Auto's larger Low-VRAM windows run out of memory. PyTorch 2.9 ignores the newer
+        # name PYTORCH_ALLOC_CONF for this setting.
+        if not env.contains("PYTORCH_CUDA_ALLOC_CONF"):
+            env.insert("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
         proc.setProcessEnvironment(env)
         self._proc, self._cur, self._path = proc, job, path
         self._buf = {"out": b"", "err": b""}

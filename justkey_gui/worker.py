@@ -205,12 +205,15 @@ def use_prores(rep: Reporter, quality: int) -> None:
         rep.emit("log", line=f"[justkey] ProRes output unavailable ({e}); using infer.py's default codec")
 
 
-def classify(e: BaseException, cancelled: bool) -> tuple[str, str]:
+def classify(e: BaseException, cancelled: bool, auto_memory: bool) -> tuple[str, str]:
     msg = str(e).strip() or type(e).__name__
     low = msg.lower()
     if cancelled or isinstance(e, JobCancelled):
         return "cancelled", "The render was cancelled."
     if isinstance(e, MemoryError) or "OutOfMemory" in type(e).__name__ or "out of memory" in low:
+        if auto_memory:
+            return "oom", ("The GPU ran out of memory. Close other programs that use the GPU, lower the processing "
+                           "scale, or set Memory mode to Manual with a smaller window size, then retry.")
         return "oom", ("The GPU ran out of memory. Set Memory mode to Auto, turn on Low-VRAM mode, "
                        "use a smaller window size, or lower the processing scale, then retry.")
     if "cuda" in low and any(k in low for k in ("requires a cuda", "not available", "no cuda", "driver")):
@@ -284,7 +287,7 @@ def main() -> int:
     except BaseException as e:
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         tap.drain()
-        kind, message = classify(e, cancelled)
+        kind, message = classify(e, cancelled, auto_memory="--hann_chunk" not in args)
         rep.emit("error", kind=kind, message=message, detail=traceback.format_exc())
         code = 130 if kind == "cancelled" else 1
     out.flush()

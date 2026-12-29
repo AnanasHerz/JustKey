@@ -20,6 +20,7 @@ FAKE = textwrap.dedent('''
     mode = int(arg("--seed", 0))
 
     print("Loading CorridorKey v2 runtime weights: weights/fake.safetensors")
+    print("alloc_conf=" + os.environ.get("PYTORCH_CUDA_ALLOC_CONF", ""))
     if mode == 1:
         class OutOfMemoryError(RuntimeError):
             pass
@@ -104,6 +105,27 @@ def test_progress_stages_and_done(qapp, fake, make_values, tmp_path):
     assert job.outputs == [str(tmp_path / "out" / "Sample_settings.txt")]
     assert job.stage == "finishing"
     assert any("Hann stage1" in line for line in job.log)
+
+
+@pytest.mark.parametrize("own,expected", [(None, "expandable_segments:True"), ("backend:native", "backend:native")])
+def test_worker_avoids_gpu_memory_fragmentation(qapp, fake, make_values, monkeypatch, own, expected):
+    """Auto's 24-frame Low-VRAM window at 2304x1440 ran out of memory on a 12 GB card without this setting."""
+    monkeypatch.delenv("PYTORCH_CUDA_ALLOC_CONF", raising=False)
+    if own:
+        monkeypatch.setenv("PYTORCH_CUDA_ALLOC_CONF", own)  # the user's own setting wins
+    q = JobQueue()
+    job = q.add(make_values())
+    assert q.wait_idle(60)
+    assert f"alloc_conf={expected}" in job.log
+
+
+@pytest.mark.parametrize("manual", [False, True])
+def test_oom_advice_fits_the_memory_mode(qapp, fake, make_values, manual):
+    q = JobQueue()
+    job = q.add({**make_values(1), "memory_mode": "manual" if manual else "auto"})
+    assert q.wait_idle(60)
+    assert job.error_kind == "oom"
+    assert ("Memory mode to Auto" in job.error) == manual
 
 
 def test_reporter_parses_infer_prints():
