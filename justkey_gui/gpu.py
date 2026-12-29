@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
 
+from . import exclusion
 from .options import BY_DEST, FRAME_GLOBS, REPO_ROOT, defaults
 
 os.environ.setdefault("OPENCV_IO_ENABLE_OPENEXR", "1")  # before cv2 is imported anywhere
@@ -205,6 +206,9 @@ def fit_warnings(values: dict, clip: ClipInfo | None, gpu: GpuInfo | None) -> li
     frames = clip.frames
     if (v["num_frames"] or -1) > 0:
         frames = min(frames, v["num_frames"]) if frames > 0 else v["num_frames"]
+    box = exclusion.crop_box(exclusion.rasterize(v["exclusion"])) if v.get("exclusion") else None
+    if box:  # the model only sees the box around the unpainted area
+        clip = dataclasses.replace(clip, width=box[3] - box[2], height=box[1] - box[0])
     h, w = _model_hw(clip, scale)
     where = f"at {w}x{h} (model input)"
     if v["memory_mode"] == "manual":

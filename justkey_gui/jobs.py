@@ -16,7 +16,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QEventLoop, QObject, QProcess, QProcessEnvironment, QTimer, Signal
 
-from justkey_gui import options
+from justkey_gui import exclusion, options
 from justkey_gui.worker import clip_name
 
 LOG_CAP = 2000
@@ -75,6 +75,9 @@ class JobQueue(QObject):
     # --- public API -----------------------------------------------------
     def add(self, values: dict, name: str | None = None) -> Job:
         errors = options.validate(values)
+        mask = values.get("exclusion")
+        if mask and exclusion.crop_box(exclusion.rasterize(mask)) is None:
+            errors.append(exclusion.ALL_PAINTED)
         if errors:
             raise ValueError("\n".join(errors))
         job = Job(next(self._ids), name or Path(values["input"]).name,
@@ -106,7 +109,8 @@ class JobQueue(QObject):
         if job is None:
             return
         path = Path(self._tmp.name) / f"job_{job.id}.json"
-        path.write_text(json.dumps({"argv": job.argv, "prores_quality": job.values.get("prores_quality")}))
+        path.write_text(json.dumps({"argv": job.argv, "prores_quality": job.values.get("prores_quality"),
+                                    "exclusion": job.values.get("exclusion")}))
         proc = QProcess(self)
         proc.setProgram(self.python)
         proc.setArguments(["-m", "justkey_gui.worker", str(path)])

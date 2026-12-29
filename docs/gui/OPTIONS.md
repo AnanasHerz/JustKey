@@ -18,6 +18,7 @@ The GUI mapping lives in `justkey_gui/options.py`; the tables below are generate
 
 - **Input clip** (`--input`, required): a video file (anything ffmpeg reads) or a directory of image frames (PNG/JPG/TIFF/EXR). Directories use `--frame_dir_fps` and `--frame_dir_linear`.
 - **Hints** (both optional, can be combined): `--hint_first_frame` = a matte image (or folder → first image) for frame 1 only; `--hint_video` = a matte video/folder covering every frame.
+- **Exclusion mask** *(GUI only, no flag)*: painted with the *Exclude brush* above the preview, one mask per clip for all of its frames. It travels to the render worker in the job file; `justkey_gui/exclusion.py` crops and fills the frames there before the model sees them.
 - **Weights** (`--weights`): defaults to `weights/corridorkey_v2.safetensors`. Foundation models are always read from `vfms/`.
 
 ## Modes
@@ -74,16 +75,6 @@ Sections marked advanced start collapsed. Types: `path` = file or folder (drag-a
 | `--outputs` | multi | `('alpha', 'fg')` (JustKey: `('cutout',)`) | `alpha` / `fg` / `checker` / `cutout` | Which results to write. Alpha: the black-and-white matte. Foreground: the un-premultiplied color plate. Checker: a despilled preview over a checkerboard. Cutout: color + alpha in one file (RGBA). |
 | `--cutout_linear` | bool | `False` |  | Write the cutout as straight linear RGB (for VFX linear pipelines) instead of straight sRGB. Only affects the Cutout output. |
 
-### Hints (guide mattes)
-
-| Flag | Type | Default | Allowed | What it does |
-|---|---|---|---|---|
-| `--hint_first_frame` | path | `—` |  | Optional rough matte for the first frame (an image, or a folder whose first image is used). Helps the model know what the subject is. |
-| `--hint_video` | path | `—` |  | Optional rough matte for every frame (a video or a folder of frames), e.g. from another keyer or rotoscoping. |
-| `--hint_quality` | float | `0.95` | 0.0 – 1.0 | How much to trust the hint you supplied. 0.95 = clean artist matte, 0.75 = rough automatic hint, 0 = ignore it. |
-| `--no_carry_hint` | bool | `False` |  | Normally each window passes its predicted matte on as a hint for the next one. Turn this on to rely only on your own hint video on every frame. |
-| `--carry_hint_quality` | float | `0.95` | 0.0 – 1.0 | How much the model trusts the matte it carries over from the previous window. |
-
 ### Color & Despill
 
 | Flag | Type | Default | Allowed | What it does |
@@ -102,6 +93,16 @@ Sections marked advanced start collapsed. Types: `path` = file or folder (drag-a
 | `--model_scale` | float | `1.0` | 0.25 – 2.0 | Resize the footage before keying (Lanczos). 1.0 = native resolution (best). Lower values save memory and time at the cost of detail. |
 | `--native_resolution` | fixed | `True` |  | Always on: results are written at the clip's own resolution. Shown for completeness. |
 
+### Hints (guide mattes)
+
+| Flag | Type | Default | Allowed | What it does |
+|---|---|---|---|---|
+| `--hint_first_frame` | path | `—` |  | Optional rough matte for the first frame (an image, or a folder whose first image is used). Helps the model know what the subject is. |
+| `--hint_video` | path | `—` |  | Optional rough matte for every frame (a video or a folder of frames), e.g. from another keyer or rotoscoping. |
+| `--hint_quality` | float | `0.95` | 0.0 – 1.0 | How much to trust the hint you supplied. 0.95 = clean artist matte, 0.75 = rough automatic hint, 0 = ignore it. |
+| `--no_carry_hint` | bool | `False` |  | Normally each window passes its predicted matte on as a hint for the next one. Turn this on to rely only on your own hint video on every frame. |
+| `--carry_hint_quality` | float | `0.95` | 0.0 – 1.0 | How much the model trusts the matte it carries over from the previous window. |
+
 ### Frame Range
 
 | Flag | Type | Default | Allowed | What it does |
@@ -109,14 +110,6 @@ Sections marked advanced start collapsed. Types: `path` = file or folder (drag-a
 | `--num_frames` | int | `-1` | -1 – 1000000 | Process only this many frames (-1 / 'All' = the whole clip). Handy for quick tests. |
 | `--start_mode` | choice | `begin` | `begin` / `middle` / `random_middle` | Where a limited frame range starts: the beginning, the middle, or a random point near the middle. |
 | `--seed` | int | `0` | 0 – 2147483647 | Seed for the 'random_middle' start point, so a random test range can be repeated. |
-
-### Input Color (advanced)
-
-| Flag | Type | Default | Allowed | What it does |
-|---|---|---|---|---|
-| `--linear_brightness` | float | `1.0` | 0.0 – 4.0 | Brightness multiplier applied to video input in linear light before keying. 1.0 = unchanged. |
-| `--linear_contrast` | float | `1.0` | 0.0 – 4.0 | Contrast applied to video input in linear light before keying. 1.0 = unchanged. |
-| `--linear_contrast_pivot` | float | `0.18` | 0.001 – 1.0 | The linear grey level that contrast pivots around. 0.18 = mid grey. |
 
 ### Video Encoding
 
@@ -129,6 +122,14 @@ Sections marked advanced start collapsed. Types: `path` = file or folder (drag-a
 | `--pix_fmt` | edit_choice | `yuv444p10le` | `yuv444p10le` / `yuv444p` / `yuv422p10le` / `yuv420p10le` / `yuv420p` | yuv444p10le = 10-bit full colour (default). yuv444p = 8-bit for older players. yuv420p = widest compatibility. |
 | `--bitrate` | text | `—` |  | Optional target bitrate such as 50M. Leave empty to use the quality (CRF) setting. |
 | `--ffmpeg_threads` | int | `2` | 1 – 64 | CPU threads per ffmpeg encoder. |
+
+### Input Color (advanced)
+
+| Flag | Type | Default | Allowed | What it does |
+|---|---|---|---|---|
+| `--linear_brightness` | float | `1.0` | 0.0 – 4.0 | Brightness multiplier applied to video input in linear light before keying. 1.0 = unchanged. |
+| `--linear_contrast` | float | `1.0` | 0.0 – 4.0 | Contrast applied to video input in linear light before keying. 1.0 = unchanged. |
+| `--linear_contrast_pivot` | float | `0.18` | 0.001 – 1.0 | The linear grey level that contrast pivots around. 0.18 = mid grey. |
 
 ### Low-VRAM Tuning
 

@@ -12,16 +12,19 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from . import options
+from . import options, theme
+from .mask_brush import MaskBar
 from .worker import clip_name as _clip_name
-from PySide6.QtCore import QObject, QPoint, QPointF, QRect, QRectF, QSettings, QSizeF, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, QPoint, QPointF, QRect, QRectF, QSettings, QSize, QSizeF, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QGuiApplication, QImage, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QMenu,
-                               QPushButton, QSizePolicy, QSlider, QSpinBox, QStyle, QToolButton, QVBoxLayout,
-                               QWidget, QWidgetAction)
+from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
+                               QLabel, QMenu, QPushButton, QSizePolicy, QSlider, QSpinBox, QToolButton,
+                               QVBoxLayout, QWidget, QWidgetAction)
 
 MODES = ("wipe", "side_by_side", "before", "after")
 MODE_LABELS = ("Wipe", "Side by side", "Before only", "After only")
+MODE_TIPS = ("Before and after in one image: drag the split line to compare.", "Before and after next to each other.",
+             "Show only the original clip.", "Show only the rendered result.")
 IMAGE_EXTS = {".exr", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp"}
 KIND_LABELS = {"fg": "Foreground", "alpha": "Alpha", "checker": "Checker", "cutout": "Cutout"}  # dropdown order
 MAX_WIDTH = 1920  # full-quality frames
@@ -290,7 +293,7 @@ def _checker_brush() -> QBrush:
 
 class _Canvas(QWidget):
     """Paints the composed image fitted to the widget, Ctrl+wheel zooms at the cursor, middle-drag pans;
-    left-dragging near the wipe border moves it."""
+    left-dragging near the wipe border moves it, or paints while the exclusion brush is on."""
 
     def __init__(self, viewer: "Viewer"):
         super().__init__(viewer)
@@ -315,7 +318,7 @@ class _Canvas(QWidget):
 
     def paintEvent(self, _):
         p = QPainter(self)
-        p.fillRect(self.rect(), QColor(30, 30, 30))
+        p.fillRect(self.rect(), QColor(24, 24, 23))
         img, msg = self.viewer._image, self.viewer._message
         text_rect = self.rect().adjusted(16, 16, -16, -16)
         if img.isNull():
@@ -336,6 +339,7 @@ class _Canvas(QWidget):
             x = self.target.left() + split * self.target.width()
             p.setPen(QPen(QColor(0, 0, 0), 2))
             p.drawLine(QPointF(x, max(self.target.top(), 0.0)), QPointF(x, min(self.target.bottom(), self.height())))
+        self.viewer.mask_bar.paint(p, self)
         if msg:
             p.setPen(QColor(255, 120, 120))
             p.drawText(text_rect, Qt.AlignBottom | Qt.AlignHCenter | Qt.TextWordWrap, msg)
@@ -365,6 +369,8 @@ class _Canvas(QWidget):
         if e.button() == Qt.MiddleButton:
             self._pan_from = e.position()
             QGuiApplication.setOverrideCursor(Qt.ClosedHandCursor)
+        elif e.button() == Qt.LeftButton and self.viewer.mask_bar.active():
+            self.viewer.mask_bar.press(self, e.position())
         elif e.button() == Qt.LeftButton and self._near_split(e.position().x()):
             self._wiping = True
 
@@ -374,6 +380,9 @@ class _Canvas(QWidget):
             self._pan_from = e.position()
             self._clamp_pan()
             self.update()
+        elif self.viewer.mask_bar.active():
+            self.setCursor(Qt.CrossCursor)
+            self.viewer.mask_bar.move(self, e.position())
         elif self._wiping and e.buttons() & Qt.LeftButton:
             self._drag(e)
         elif not e.buttons():
@@ -385,6 +394,10 @@ class _Canvas(QWidget):
             QGuiApplication.restoreOverrideCursor()
         elif e.button() == Qt.LeftButton:
             self._wiping = False
+            self.viewer.mask_bar.release()
+
+    def leaveEvent(self, e):
+        self.viewer.mask_bar.hover(self, None)
 
     def _drag(self, e):
         if self.viewer.mode() == "wipe" and self.target.width() > 0:
@@ -394,6 +407,7 @@ class _Canvas(QWidget):
 class Viewer(QWidget):
     frame_changed = Signal(int)
     debug_toggled = Signal(bool)
+    open_requested = Signal()  # the "Open clip…" button shown while nothing is loaded
 
     def __init__(self, parent=None, state_file: str | Path | None = None):
         super().__init__(parent)
@@ -417,42 +431,49 @@ class Viewer(QWidget):
         self._bridge.sharp_loaded.connect(self._on_sharp_loaded)
         self._poll = QTimer(self, interval=250)  # while proxies build: progress text, fill in stand-ins
         self._poll.timeout.connect(self._on_poll)
-        style = self.style()
 
         self._outputs = QComboBox()
         self._outputs.setToolTip("Which rendered output to compare against the original clip.")
         self._outputs.setPlaceholderText("No renders found yet")
+        self._outputs.setMinimumContentsLength(12)  # a long file name must not widen the window
+        self._outputs.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self._outputs.setMaximumWidth(460)
         self._outputs.setEnabled(False)
         self._outputs.currentIndexChanged.connect(
             lambda i: i >= 0 and self.set_after(self._outputs.itemData(i)))
-        self._mode_box = QComboBox()
-        self._mode_box.setToolTip("Wipe: drag the split line on the image. Side by side, or one clip only.")
-        self._mode_box.addItems(MODE_LABELS)
-        self._mode_box.currentIndexChanged.connect(lambda i: self.set_mode(MODES[i]))
+        self._mode_group = QButtonGroup(self)  # exclusive: one view at a time
+        for i, (text, tip) in enumerate(zip(MODE_LABELS, MODE_TIPS)):
+            self._mode_group.addButton(QToolButton(text=text, toolTip=tip, checkable=True), i)
+        self._mode_group.idClicked.connect(lambda i: self.set_mode(MODES[i]))
         self._canvas = _Canvas(self)
+        self._empty = self._build_empty_state()
+        self.mask_bar = MaskBar(self)
 
         def button(icon, tip, slot):
             b = QToolButton()
-            b.setIcon(style.standardIcon(icon))
+            theme.set_icon(b, icon)
+            b.setIconSize(QSize(20, 20))
             b.setToolTip(tip)
             b.setAccessibleName(tip)
             b.clicked.connect(slot)
             return b
 
-        self._play = button(QStyle.SP_MediaPlay, "Play / pause", self._toggle_play)
-        back = button(QStyle.SP_MediaSeekBackward, "Previous frame (Left arrow)",
+        self._play = button("play", "Play / pause", self._toggle_play)
+        back = button("step-back", "Previous frame (Left arrow)",
                       lambda: self.set_frame(self._frame - 1))
-        fwd = button(QStyle.SP_MediaSeekForward, "Next frame (Right arrow)",
+        fwd = button("step-forward", "Next frame (Right arrow)",
                      lambda: self.set_frame(self._frame + 1))
         self._slider = QSlider(Qt.Horizontal)
         self._slider.setToolTip("Drag to scrub through the clip (Left/Right arrows step one frame).")
         self._slider.valueChanged.connect(self.set_frame)
         self._spin = QSpinBox()
         self._spin.setToolTip("Go to a frame number.")
-        self._spin.setToolTip("Frame number")
+        for w, name in ((self._outputs, "Compare with"), (self._slider, "Timeline"), (self._spin, "Frame number")):
+            w.setAccessibleName(name)
         self._spin.valueChanged.connect(lambda v: self.set_frame(v - 1))
         self._count_label = QLabel()
         self._cache_label = QLabel()
+        self._cache_label.setProperty("muted", True)
         self._cache_label.setToolTip("Preparing quick preview frames so scrubbing and playback stay smooth.")
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
@@ -460,8 +481,12 @@ class Viewer(QWidget):
         top = QHBoxLayout()
         top.addWidget(QLabel("Compare with"))
         top.addWidget(self._outputs, 1)
-        top.addWidget(QLabel("View"))
-        top.addWidget(self._mode_box)
+        top.addStretch()
+        views = QHBoxLayout()
+        views.setSpacing(2)
+        for b in self._mode_group.buttons():
+            views.addWidget(b)
+        top.addLayout(views)
         top.addWidget(self._build_debug_button())
         bottom = QHBoxLayout()
         for w in (back, self._play, fwd):
@@ -471,11 +496,41 @@ class Viewer(QWidget):
         bottom.addWidget(self._count_label)
         bottom.addWidget(self._cache_label)
         lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 10, 12, 10)
+        lay.setSpacing(10)
         lay.addLayout(top)
+        lay.addWidget(self.mask_bar)
         lay.addWidget(self._canvas, 1)
         lay.addLayout(bottom)
         self.set_mode("wipe")
         self._sources_changed()
+
+    def _build_empty_state(self) -> QFrame:
+        """Covers the canvas until there is something to show."""
+        cover, box = QFrame(self._canvas, objectName="emptyState"), QFrame(objectName="dropZone")
+        title = QLabel("Open a green-screen clip")
+        title.setProperty("heading", True)
+        where = QLabel("Drop a video or a folder of image frames anywhere in this window, or choose a file.")
+        steps = QLabel("Then adjust the settings on the left, try them on one frame with Quick check, and Render.")
+        button = QPushButton("Open clip…", toolTip="Choose a video file to key.")
+        theme.set_icon(button, "clip")
+        button.setIconSize(QSize(18, 18))
+        button.clicked.connect(self.open_requested)
+        lay = QVBoxLayout(box)
+        lay.setSpacing(12)
+        lay.addStretch()
+        for w in (title, where, steps):
+            w.setAlignment(Qt.AlignCenter)
+            w.setWordWrap(True)
+            lay.addWidget(w)
+        steps.setProperty("muted", True)
+        lay.addWidget(button, 0, Qt.AlignCenter)
+        lay.addStretch()
+        for outer, inner in ((self._canvas, cover), (cover, box)):
+            fill = QVBoxLayout(outer)
+            fill.setContentsMargins(0, 0, 0, 0)
+            fill.addWidget(inner)
+        return cover
 
     # --- debug mode: preview any raw clip against any finished render ------
     def _build_debug_button(self) -> QToolButton:
@@ -595,13 +650,15 @@ class Viewer(QWidget):
         self.set_after(self._outputs.itemData(0) if found else None)
 
     def _sources_changed(self):
+        self._empty.setVisible(not self._debug_on and not any(self._pair()))
         fps = next((s.fps for s in self._pair() if s and s.fps), 24.0)
         self._timer.setInterval(round(1000 / min(fps, 30)))
         self.set_frame(self._frame)
+        self.mask_bar.refresh()
 
     def clear(self):
         self._timer.stop()
-        self._play.setIcon(self.style().standardIcon(QStyle.SP_MediaPlay))
+        theme.set_icon(self._play, "play")
         self._outputs.blockSignals(True)
         self._outputs.clear()
         self._outputs.blockSignals(False)
@@ -646,8 +703,7 @@ class Viewer(QWidget):
             self._timer.stop()
         elif self.frame_count() > 1:
             self._timer.start()
-        icon = QStyle.SP_MediaPause if self._timer.isActive() else QStyle.SP_MediaPlay
-        self._play.setIcon(self.style().standardIcon(icon))
+        theme.set_icon(self._play, "pause" if self._timer.isActive() else "play")
 
     def _tick(self):
         n = self.frame_count()
@@ -664,9 +720,7 @@ class Viewer(QWidget):
     def set_mode(self, mode: str):
         i = MODES.index(mode)  # ValueError for an unknown mode
         self._mode = mode
-        self._mode_box.blockSignals(True)
-        self._mode_box.setCurrentIndex(i)
-        self._mode_box.blockSignals(False)
+        self._mode_group.button(i).setChecked(True)
         self._canvas.unsetCursor()  # the canvas shows the split cursor only near the wipe border
         self._render()
 

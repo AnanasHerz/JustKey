@@ -23,12 +23,12 @@ GROUPS = [
     # (key, title, advanced)
     ("input", "Input & Output", False),
     ("outputs", "What to export", False),
-    ("hints", "Hints (guide mattes)", False),
     ("color", "Color & Despill", False),
     ("memory", "GPU Memory", False),
+    ("hints", "Hints (guide mattes)", True),
     ("range", "Frame Range", True),
-    ("input_color", "Input Color (advanced)", True),
     ("encoding", "Video Encoding", True),
+    ("input_color", "Input Color (advanced)", True),
     ("lowvram", "Low-VRAM Tuning", True),
     ("system", "System & Paths", True),
 ]

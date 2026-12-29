@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QDialogBut
 
 from justkey_gui.jobs import Job, JobQueue, JobState
 
+QWIDGETSIZE_MAX = 16777215  # Qt's "no maximum", not exported by PySide6
 COLUMNS = ("Name", "Status", "Progress", "Frames", "ETA", "Stage")
 
 
@@ -58,17 +59,24 @@ class JobsPanel(QWidget):
 
     def __init__(self, queue: JobQueue, parent=None):
         super().__init__(parent)
+        self.setProperty("panel", True)
+        self.setAttribute(Qt.WA_StyledBackground)
         self.queue = queue
         self.table = QTableWidget(0, len(COLUMNS))
         self.table.setHorizontalHeaderLabels(COLUMNS)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setShowGrid(False)
+        self.table.setAccessibleName("Render queue")
         self.table.verticalHeader().hide()
+        self.table.verticalHeader().setDefaultSectionSize(36)
         header = self.table.horizontalHeader()
+        header.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        header.setHighlightSections(False)
         header.setSectionResizeMode(QHeaderView.ResizeToContents)
         header.setSectionResizeMode(1, QHeaderView.Stretch)
-        for col, width in ((0, 240), (2, 180)):  # name and progress bar need room
+        for col, width in ((0, 240), (2, 140)):  # name and progress bar need room
             header.setSectionResizeMode(col, QHeaderView.Interactive)
             self.table.setColumnWidth(col, width)
 
@@ -87,15 +95,20 @@ class JobsPanel(QWidget):
         self.autostart.setToolTip("Start the next queued job automatically when one finishes.")
         self.autostart.setChecked(queue.autostart)
 
-        row = QHBoxLayout()
-        for w in (self.start_btn, self.cancel_btn, self.remove_btn, self.retry_btn, self.details_btn):
+        self.empty_label = QLabel("Empty. Render adds the open clip here.")
+        self.empty_label.setProperty("muted", True)
+        self.controls = QWidget()  # the main window moves this row into the dock's title bar
+        row = QHBoxLayout(self.controls)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(self.empty_label)
+        self._buttons = (self.start_btn, self.cancel_btn, self.retry_btn, self.remove_btn, self.details_btn)
+        for w in self._buttons:
             row.addWidget(w)
         row.addStretch(1)
         row.addWidget(self.autostart)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.controls)
         lay.addWidget(self.table, 1)
-        lay.addLayout(row)
 
         self.start_btn.clicked.connect(lambda: (self.autostart.setChecked(True), queue.start()))
         self.cancel_btn.clicked.connect(lambda: self._act(queue.cancel))
@@ -136,7 +149,16 @@ class JobsPanel(QWidget):
                 self.table.setCellWidget(r, 2, bar)
             bar.setValue(int(job.fraction * 1000))
             bar.setFormat(f"{job.fraction * 100:.0f}%")
+        self._show_empty(not jobs)
         self._update_buttons()
+
+    def _show_empty(self, empty: bool):
+        """An empty queue is one line: no table, and no buttons that need a job."""
+        self.empty_label.setVisible(empty)
+        for w in (self.table, *self._buttons):
+            w.setVisible(not empty)
+        self.layout().setContentsMargins(12, 0, 12, 0 if empty else 12)
+        self.setMaximumHeight(self.minimumSizeHint().height() if empty else QWIDGETSIZE_MAX)
 
     def show_details(self):
         job = self.selected_job()

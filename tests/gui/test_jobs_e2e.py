@@ -116,3 +116,46 @@ def test_quick_check_renders_the_frame_on_screen(qapp, sample, tmp_path):
         assert win.viewer._after.offset == 120 and win.viewer.frame() == 120
     finally:
         win.close()
+
+
+@pytest.mark.parametrize("output_format", ["video", "exr"])
+def test_painted_area_is_cut_out(qapp, sample, tmp_path, output_format):
+    """Paint the left half and a dot, render the frame on screen: full-size outputs, alpha exactly 0 there."""
+    import cv2
+    import numpy as np
+    from justkey_gui import exclusion
+    from justkey_gui.app import MainWindow
+    win = MainWindow(config_dir=tmp_path)
+    try:
+        win.settings.set_values({"input": str(sample), "output_format": output_format,
+                                 "outputs": ["alpha", "fg", "checker", "cutout"]})
+        win.viewer.set_frame(30)  # the skeleton is in the right half
+        bar = win.viewer.mask_bar
+        bar.toggle.click()
+        for size, points in ((1200, [(600, -100), (600, 1600), (0, 1600), (0, -100)]), (150, [(2400, 300)])):
+            bar._mask().begin(*points[0], size)
+            for p in points[1:]:
+                bar._mask().extend(*p)
+            bar._mask().end()
+        painted = exclusion.rasterize(bar.value_for(str(sample))) > 0
+        job = win.quick_check()
+        assert win.queue.wait_idle(600), "render still running after 10 minutes"
+        assert job.state == JobState.DONE, f"{job.error}\n{job.error_detail}"
+        out = Path(job.values["output_dir"])
+        assert "keyed only the 1408x1440 area" in (out / "Sample_settings.txt").read_text()
+        assert any("baton_grid=88x96" in line for line in job.log)  # 1408x1536 / 16
+        if output_format == "exr":
+            def read(kind):
+                folder, = out.glob(f"Sample_{kind}*_exr")
+                return cv2.imread(str(next(folder.iterdir())), cv2.IMREAD_UNCHANGED)
+            alpha, cutout, fg = read("alpha"), read("cutout"), read("fg")
+            assert fg.shape == (1440, 2560, 3) and (fg[painted] == 0).all()
+            assert alpha.shape == (1440, 2560) and (alpha[painted] == 0).all()
+        else:
+            raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(out / "Sample_cutout.mov"), "-f", "rawvideo",
+                                  "-pix_fmt", "rgba64le", "-"], capture_output=True).stdout
+            cutout = np.frombuffer(raw, np.uint16).reshape(1440, 2560, 4) / 65535
+        assert cutout.shape == (1440, 2560, 4) and (cutout[painted][:, 3] == 0).all()
+        assert 10_000 < (cutout[..., 3] > 0.9).sum() < 400_000  # the skeleton is still there
+    finally:
+        win.close()

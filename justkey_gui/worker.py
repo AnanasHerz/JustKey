@@ -21,7 +21,7 @@ import time
 import traceback
 from pathlib import Path
 
-from justkey_gui import options
+from justkey_gui import exclusion, options
 
 PROBED = re.compile(r"probed (\d+) frames")
 WINDOWS = re.compile(r"windows=(\d+)")
@@ -255,6 +255,9 @@ def main() -> int:
     try:
         rep.counting = patch_writers(rep)
         use_prores(rep, spec.get("prores_quality") or options.BY_DEST["prores_quality"].default)
+        note = exclusion.install(spec["exclusion"]) if spec.get("exclusion") else None
+        if note:
+            print(note)
         script = os.environ.get("JUSTKEY_INFER_SCRIPT") or str(options.INFER_SCRIPT)
         os.chdir(options.REPO_ROOT)
         sys.argv = [script, *args]
@@ -268,6 +271,10 @@ def main() -> int:
         tap.drain()
         out_dir = Path(arg_value(args, "--output_dir", "."))
         clip = clip_name(arg_value(args, "--input", ""))
+        settings = out_dir / f"{clip}_settings.txt"
+        if note and settings.exists():
+            with settings.open("a") as f:
+                f.write(note + "\n")
         def mtime(p):
             return max([p.stat().st_mtime] + ([f.stat().st_mtime for f in p.iterdir()] if p.is_dir() else []))
         outputs = sorted(str(p) for p in out_dir.iterdir()

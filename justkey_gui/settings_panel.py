@@ -8,8 +8,8 @@ from pathlib import Path
 
 from PySide6.QtCore import QEvent, Qt, QTimer, Signal
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout,
-                               QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox,
-                               QPushButton, QScrollArea, QSlider, QSpinBox, QToolButton,
+                               QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox,
+                               QPushButton, QScrollArea, QSizePolicy, QSlider, QSpinBox, QToolButton,
                                QVBoxLayout, QWidget)
 
 from . import gpu, options
@@ -33,17 +33,22 @@ def _safe_name(name: str) -> str:
     return re.sub(r"[^\w\- ]+", "_", name).strip(" _") or "preset"
 
 
-def _section(title: str, collapsed: bool) -> tuple[QWidget, QFormLayout]:
+def _section(title: str, collapsed: bool, card: bool = True) -> tuple[QWidget, QFormLayout]:
     """A clickable arrow header that shows/hides a form underneath."""
-    box = QWidget()
+    box = QFrame()
+    box.setProperty("card", card)
     lay = QVBoxLayout(box)
-    lay.setContentsMargins(0, 0, 0, 0)
-    head = QToolButton(text=title.replace("&", "&&"), checkable=True, autoRaise=True)  # no mnemonic
+    lay.setSpacing(0)
+    lay.setContentsMargins(*(4, 4, 4, 4) if card else (0, 0, 0, 0))
+    head = QToolButton(text=title.replace("&", "&&"), checkable=True)  # no mnemonic
+    head.setProperty("section", True)
     head.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-    head.setStyleSheet("QToolButton { font-weight: bold; }")
+    head.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
     head.setToolTip(f"Show or hide the {title} settings.")
     body = QWidget()
     form = QFormLayout(body)
+    form.setContentsMargins(*(10, 2, 10, 8) if card else (0, 2, 0, 0))
+    form.setVerticalSpacing(10)
 
     def toggle(on):
         head.setArrowType(Qt.DownArrow if on else Qt.RightArrow)
@@ -95,6 +100,8 @@ class SettingsPanel(QWidget):
     def __init__(self, parent=None, presets_dir: Path | None = None, settings_file: Path | None = None):
         """`settings_file`: where the current settings are saved automatically (None = no auto-save)."""
         super().__init__(parent)
+        self.setProperty("panel", True)
+        self.setAttribute(Qt.WA_StyledBackground)
         config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
         self.presets_dir = Path(presets_dir) if presets_dir else config / "justkey" / "presets"
         self.settings_file = Path(settings_file) if settings_file else None
@@ -112,24 +119,30 @@ class SettingsPanel(QWidget):
 
         top = QHBoxLayout()
         self._preset_box = QComboBox(placeholderText="Presets")
+        self._preset_box.setAccessibleName("Presets")
         self._preset_box.setToolTip("Load saved settings. Clip-specific fields (input, output, hints) are kept.")
         self._preset_box.textActivated.connect(self._choose_preset)
         top.addWidget(self._preset_box, 1)
         for text, slot, tip in (("Save…", self._ask_save, "Save the current settings as a preset."),
                                 ("Delete", self._ask_delete, "Delete the selected preset."),
-                                ("Reset to defaults", self._ask_reset,
-                                 "Put every setting back to its default (keeps the clip and hints).")):
+                                ("Reset", self._ask_reset,
+                                 "Reset to defaults: put every setting back (keeps the clip and hints).")):
             b = QPushButton(text, toolTip=tip)
+            b.setProperty("quiet", slot != self._ask_save)
             b.clicked.connect(slot)
             top.addWidget(b)
+            if text == "Delete":
+                b.setEnabled(False)
+                self._preset_box.currentIndexChanged.connect(lambda i, b=b: b.setEnabled(i >= 0))
 
         self._warnings = QLabel(objectName="warnings", wordWrap=True)
-        self._warnings.setStyleSheet("background:#fff3cd; color:#664d03; border:1px solid #e0c060;"
-                                     "border-radius:4px; padding:6px;")
         self._warnings.hide()
 
         body = QWidget()
+        body.setProperty("panel", True)
         body_lay = QVBoxLayout(body)
+        body_lay.setContentsMargins(0, 0, 4, 0)
+        body_lay.setSpacing(10)
         self._section_bodies = []
         for key, title, advanced in options.GROUPS:
             sec, form = _section(title, collapsed=advanced)
@@ -139,7 +152,7 @@ class SettingsPanel(QWidget):
                 target = form
                 if o.advanced and not advanced:
                     if more is None:
-                        more_sec, more = _section("More…", collapsed=True)
+                        more_sec, more = _section("More…", collapsed=True, card=False)
                         self._section_bodies.append(more.parentWidget())
                         form.addRow(more_sec)
                     target = more
@@ -152,9 +165,14 @@ class SettingsPanel(QWidget):
         self._scroll = scroll
 
         lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 4, 8, 12)
+        lay.setSpacing(10)
         lay.addLayout(top)
         lay.addWidget(self._warnings)
         lay.addWidget(scroll, 1)
+        scroll.setFocusPolicy(Qt.NoFocus)  # Tab goes straight to the controls
+        for dest, slider in self._sliders.items():
+            self.setTabOrder(self._controls[dest], slider)  # the number sits above its slider
 
         # Wheel over a control scrolls the panel unless the control was clicked first.
         for w in [w for t in (QSpinBox, QDoubleSpinBox, QSlider, QComboBox) for w in self.findChildren(t)]:
@@ -196,12 +214,22 @@ class SettingsPanel(QWidget):
         row = QWidget(toolTip=o.tooltip)
         rows = QVBoxLayout(row)
         rows.setContentsMargins(0, 0, 0, 0)
+        rows.setSpacing(4)
         h = QHBoxLayout()
-        rows.addLayout(h)
         k = o.kind
+        stacked = k in ("path", "file", "dir", "multi")  # label above, so the control gets the full width
+        if stacked:
+            rows.addWidget(label)
+        rows.addLayout(h)
         if k in ("float", "int"):
-            w = self._number(o, h)
+            w, slider = self._number(o)
             w.valueChanged.connect(self._on_edit)
+            if slider:  # label and number on one line, the slider full width below
+                stacked = True
+                h.addWidget(label, 1)
+                rows.addWidget(slider)
+            else:
+                h.addStretch(1)
         elif k in ("bool", "fixed"):
             w = QCheckBox(o.label)  # text right of the box, like the Outputs checkboxes
             label.setText("")
@@ -220,13 +248,13 @@ class SettingsPanel(QWidget):
             w.currentTextChanged.connect(self._on_edit)
         elif k == "multi":
             w = QWidget()
-            v = QVBoxLayout(w)
-            v.setContentsMargins(0, 0, 0, 0)
+            grid = QGridLayout(w)
+            grid.setContentsMargins(0, 0, 0, 0)
             self._multi[o.dest] = {}
-            for c in o.choices:
+            for i, c in enumerate(o.choices):
                 cb = QCheckBox(CHOICE_NAMES.get(c, c))
                 cb.toggled.connect(self._on_edit)
-                v.addWidget(cb)
+                grid.addWidget(cb, i // 2, i % 2)
                 self._multi[o.dest][c] = cb
         else:  # text, path, file, dir
             w = QLineEdit() if k == "text" else _PathEdit()
@@ -235,21 +263,22 @@ class SettingsPanel(QWidget):
                 w.textChanged.connect(self._follow_input)
             w.textChanged.connect(self._on_edit)
         w.setToolTip(o.tooltip)
-        if k not in ("float", "int"):  # numbers were already laid out by _number
-            h.addWidget(w, 1)
+        if o.dest == "hann_chunk":
+            pick = QComboBox(placeholderText="Window presets", toolTip="Fill in window size and step together.")
+            pick.setAccessibleName("Window presets")
+            pick.addItems(list(options.HANN_PRESETS))
+            pick.textActivated.connect(lambda name: self.set_values(
+                dict(zip(("hann_chunk", "hann_stride"), options.HANN_PRESETS[name]))))
+            rows.addWidget(pick)
+        h.addWidget(w, 0 if k in ("float", "int") else 1)
         if k in ("path", "file", "dir"):
             buttons = ([("File…", False), ("Folder…", True)] if k == "path"
                        else [("Browse…", k == "dir")])
             for text, folder in buttons:
-                b = QPushButton(text)
+                b = QPushButton(text, toolTip=f"Choose a {'folder' if folder else 'file'} for {o.label}.")
+                b.setAccessibleName(f"{o.label}: {text}")
                 b.clicked.connect(lambda _=False, w=w, o=o, folder=folder: self._browse(w, o, folder))
                 h.addWidget(b)
-        if o.dest == "hann_chunk":
-            pick = QComboBox(placeholderText="Preset", toolTip="Fill in window size and step together.")
-            pick.addItems(list(options.HANN_PRESETS))
-            pick.textActivated.connect(lambda name: self.set_values(
-                dict(zip(("hann_chunk", "hann_stride"), options.HANN_PRESETS[name]))))
-            h.addWidget(pick)
         if o.dest == "hint_quality":  # quick buttons on their own line, they're wide
             quick = QHBoxLayout()
             for name, val in options.HINT_QUALITY_PRESETS.items():
@@ -258,11 +287,15 @@ class SettingsPanel(QWidget):
                 quick.addWidget(b)
             rows.addLayout(quick)
         label.setBuddy(w)
-        form.addRow(label, row)
+        if stacked or not label.text():
+            form.addRow(row)
+        else:
+            form.addRow(label, row)
         self._controls[o.dest], self._rows[o.dest], self._labels[o.dest] = w, row, label
 
-    def _number(self, o: options.Option, h: QHBoxLayout):
-        """Spin box (plus a synced slider when the range is small enough), added to `h`."""
+    def _number(self, o: options.Option):
+        """Spin box, plus a synced slider when the range is small enough (else None)."""
+        slider = None
         if o.kind == "float":
             step = o.step or 0.01
             spin = QDoubleSpinBox()
@@ -278,6 +311,7 @@ class SettingsPanel(QWidget):
         n = round((o.maximum - o.minimum) / step)
         if n <= MAX_SLIDER_STEPS:
             slider = QSlider(Qt.Horizontal, toolTip=o.tooltip)
+            slider.setAccessibleName(o.label)
             slider.setRange(0, n)
             lo, cast = o.minimum, (float if o.kind == "float" else int)
             slider.valueChanged.connect(lambda i: spin.setValue(cast(lo + i * step)))
@@ -288,10 +322,8 @@ class SettingsPanel(QWidget):
                 slider.blockSignals(False)
 
             spin.valueChanged.connect(follow)
-            h.addWidget(slider, 1)
             self._sliders[o.dest] = slider
-        h.addWidget(spin)
-        return spin
+        return spin, slider
 
     def _browse(self, edit: QLineEdit, o: options.Option, folder: bool):
         start = edit.text() or str(Path.home())

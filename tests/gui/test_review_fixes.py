@@ -23,7 +23,7 @@ def test_batch_drop_does_not_copy_hints(qapp, sample, tmp_path, monkeypatch):
     assert len(added) == 2
     assert all(v["hint_video"] is None and v["hint_first_frame"] is None for v in added)
     assert all("--hint_video" not in options.build_argv(v) for v in added)
-    win.queue.shutdown()
+    win.close()
 
 
 def test_selecting_unrendered_job_clears_the_after_view(qapp, sample, tmp_path):
@@ -38,7 +38,7 @@ def test_selecting_unrendered_job_clears_the_after_view(qapp, sample, tmp_path):
     queued = Job(2, "b", dict(v, output_dir=str(tmp_path / "nothing")), [])
     win.show_job(queued)
     assert win.viewer._after is None
-    win.queue.shutdown()
+    win.close()
 
 
 def test_clip_name_matches_infer_naming():

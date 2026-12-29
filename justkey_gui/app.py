@@ -8,13 +8,13 @@ import subprocess
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QProcess, Qt, QTimer, QUrl
+from PySide6.QtCore import QProcess, QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import QAction, QCursor, QDesktopServices, QIcon, QKeySequence
 from PySide6.QtWidgets import (QApplication, QDialog, QDialogButtonBox, QDockWidget, QFileDialog,
-                               QLabel, QMainWindow, QMessageBox, QPlainTextEdit, QPushButton,
-                               QToolBar, QVBoxLayout)
+                               QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPlainTextEdit, QPushButton,
+                               QSizePolicy, QToolBar, QToolButton, QVBoxLayout, QWidget)
 
-from . import gpu, options
+from . import gpu, options, theme
 from .jobs import JobQueue, JobState
 from .jobs_panel import JobsPanel
 from .settings_panel import SettingsPanel
@@ -112,19 +112,11 @@ class MainWindow(QMainWindow):
         self.viewer = Viewer(state_file=config_dir / "viewer.ini")
         self.queue = JobQueue(self)
         self.jobs = JobsPanel(self.queue)
-        self.setCentralWidget(self.viewer)
-        self._dock("Settings", self.settings, Qt.LeftDockWidgetArea, self.settings.preferred_width())
-        queue_dock = self._dock("Render queue", self.jobs, Qt.BottomDockWidgetArea, None)
-        self.resizeDocks([queue_dock], [220], Qt.Vertical)
-
-        self.render_btn = QPushButton("Render ▶")
-        self.render_btn.setToolTip("Add the current clip and settings to the render queue.")
-        self.render_btn.clicked.connect(self.queue_current)
-        self.quick_btn = QPushButton("Quick check")
-        self.quick_btn.setToolTip("Render only the frame shown in the preview, with the current settings, to check "
-                                  "the look fast. The model still loads first (about half a minute).")
-        self.quick_btn.clicked.connect(self.quick_check)
+        self.setCorner(Qt.BottomLeftCorner, Qt.LeftDockWidgetArea)  # settings keep the full height
         self._build_menus()
+        self._dock("Settings", self.settings, Qt.LeftDockWidgetArea, self.settings.preferred_width())
+        self.setCentralWidget(self.viewer)  # after the settings, which come first in the tab order
+        queue_dock = self._dock("Render queue", self.jobs, Qt.BottomDockWidgetArea, None, self.jobs.controls)
 
         self.gpu_label = QLabel(self._gpu_text())
         self.statusBar().addPermanentWidget(self.gpu_label)
@@ -133,20 +125,41 @@ class MainWindow(QMainWindow):
         self.settings.clips_dropped.connect(self.queue_many)
         self.jobs.job_selected.connect(self.show_job)
         self.viewer.debug_toggled.connect(lambda on: self.quick_btn.setEnabled(not on))
+        self.viewer.open_requested.connect(self.open_clip)
+        self.queue.job_added.connect(lambda _: len(self.queue.jobs()) == 1 and QTimer.singleShot(
+            0, self, lambda: self.resizeDocks([queue_dock], [220], Qt.Vertical)))  # the empty queue was one line
         self.queue.job_finished.connect(self._on_job_finished)
 
         self._warn_timer = QTimer(self, singleShot=True, interval=250)
         self._warn_timer.timeout.connect(self._update_warnings)
+        self.viewer.mask_bar.changed.connect(self._warn_timer.start)
         self._update_warnings()
+        self.viewer.setFocus()  # arrow keys step frames right away
 
     # --- layout -----------------------------------------------------------
-    def _dock(self, title, widget, area, width):
+    def _dock(self, title, widget, area, width, controls=None):
         dock = QDockWidget(title, self)
         dock.setObjectName(title)
         dock.setWidget(widget)
+        head, name = QWidget(), QLabel(title)
+        head.setProperty("panel", True)
+        head.setAttribute(Qt.WA_StyledBackground)
+        name.setProperty("heading", True)
+        undock = QToolButton(toolTip=f"Move {title} to its own window, or back.")
+        undock.setAccessibleName(undock.toolTip())
+        theme.set_icon(undock, "undock")
+        undock.clicked.connect(lambda: dock.setFloating(not dock.isFloating()))
+        lay = QHBoxLayout(head)
+        lay.setContentsMargins(14, 8, 8, 8)
+        lay.addWidget(name)
+        lay.addSpacing(12)
+        lay.addWidget(controls or QWidget(), 1)
+        lay.addWidget(undock)
+        dock.setTitleBarWidget(head)
         dock.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable)
         self.addDockWidget(area, dock)
         if width:
+            widget.setMinimumWidth(width)  # narrower would cut controls off
             self.resizeDocks([dock], [width], Qt.Horizontal)
         return dock
 
@@ -159,10 +172,28 @@ class MainWindow(QMainWindow):
         quit_act = QAction("Quit", self, shortcut=QKeySequence.Quit, triggered=self.close)
         out_act = QAction("Open output folder", self, triggered=self.open_output_folder)
         render_act = QAction("Render", self, shortcut="Ctrl+R", triggered=self.queue_current)
-        bar.addAction(open_act)
-        bar.addWidget(self.render_btn)
-        bar.addWidget(self.quick_btn)
-        bar.addAction(out_act)
+        gap = QWidget()
+        gap.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+
+        def button(text, icon, tip, slot, prop=None):
+            b = QPushButton(text, toolTip=tip)
+            if prop:
+                b.setProperty(prop, True)
+            theme.set_icon(b, icon)
+            b.setIconSize(QSize(18, 18))
+            b.clicked.connect(slot)
+            return b
+
+        open_btn = button("Open clip…", "clip", "Choose a video file to key (Ctrl+O).", self.open_clip)
+        out_btn = button("Open output folder", "folder", "Show the rendered files in the file manager.",
+                         self.open_output_folder, "quiet")
+        self.quick_btn = button(
+            "Quick check", "eye", "Render only the frame shown in the preview, with the current settings, to check "
+            "the look fast. The model still loads first (about half a minute).", self.quick_check)
+        self.render_btn = button("Render", "play", "Add the current clip and settings to the render queue (Ctrl+R).",
+                                 self.queue_current, "primary")
+        for w in (open_btn, out_btn, gap, self.quick_btn, self.render_btn):
+            bar.addWidget(w)
 
         m = self.menuBar()
         f = m.addMenu("&File")
@@ -209,14 +240,19 @@ class MainWindow(QMainWindow):
             self.gpus = gpu.detect_gpus()
             self.gpu = self.gpus[0] if self.gpus else None
             self.gpu_label.setText(self._gpu_text())
-        values = self.settings.values()
+        values = self._render_values()
         inp = values.get("input")
         clip = self._clip(inp) if inp and Path(inp).exists() else None
         self.settings.set_warnings(self.startup_warnings + gpu.fit_warnings(values, clip, self.gpu))
 
     # --- queue ------------------------------------------------------------
-    def queue_current(self):
+    def _render_values(self) -> dict:
+        """The settings plus the exclusion mask painted on the input clip."""
         values = self.settings.values()
+        return dict(values, exclusion=self.viewer.mask_bar.value_for(values.get("input")))
+
+    def queue_current(self):
+        values = self._render_values()
         try:
             job = self.queue.add(values)
         except ValueError as e:
@@ -238,7 +274,8 @@ class MainWindow(QMainWindow):
         errors = []
         for p in paths:
             v = dict(base, input=p, output_dir=str(Path(p).parent / f"{clip_name(p)}_JustKey"),
-                     hint_first_frame=None, hint_video=None)  # hints belong to one clip
+                     hint_first_frame=None, hint_video=None,  # hints belong to one clip
+                     exclusion=self.viewer.mask_bar.value_for(p))  # and so does a mask: only its own
             try:
                 self.queue.add(v)
             except ValueError as e:
@@ -249,7 +286,7 @@ class MainWindow(QMainWindow):
     def quick_check(self):
         """Queue a one-frame render of the frame on screen: the frame is cut out losslessly first, because
         infer.py can only start at the beginning or the middle of a clip."""
-        values = self.settings.values()
+        values = self._render_values()
         inp, frame = values.get("input"), self.viewer.frame()
         if not inp or not Path(inp).exists():
             QMessageBox.warning(self, "Can't check yet", "Choose an input clip first.")
@@ -350,6 +387,7 @@ def main(argv=None) -> int:
     app.setApplicationName("JustKey")
     app.setDesktopFileName("justkey")
     app.setWindowIcon(QIcon(str(ICON)))
+    theme.install(app)
     win = MainWindow()
     win.show()
     if clips:

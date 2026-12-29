@@ -19,7 +19,9 @@ def pytest_configure(config):
 @pytest.fixture(scope="session")
 def qapp():
     from PySide6.QtWidgets import QApplication
+    from justkey_gui import theme
     app = QApplication.instance() or QApplication([])
+    theme.install(app)  # test the look that ships
     yield app
 
 

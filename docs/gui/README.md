@@ -29,9 +29,24 @@ Open **JustKey** from the application menu, or from the repo folder run:
 
     venv/bin/python -m justkey_gui
 
+## The window
+
+- **Top bar**: *Open clip…* and *Open output folder* on the left, *Quick check* and
+  *Render* on the right.
+- **Settings** (left): presets on top, warnings below them, then one card per group.
+  Click a card's title to open or close it. Input, export, color and memory start
+  open; hints, frame range, encoding and the expert groups start closed.
+- **Preview** (middle): what to compare with, the view (wipe, side by side, before,
+  after) and *Debug* above the image; playback below it.
+- **Render queue** (bottom): one line while empty, a table with its buttons once you
+  render something. Select a job to see it in the preview.
+
+The small arrow button in the Settings and Render queue titles moves that panel to
+its own window and back. JustKey follows your system's light or dark setting.
+
 ## Quick use
 
-1. Drop a clip (video file or folder of frames) onto the window.
+1. Open a clip, or drop one (video file or folder of frames) onto the window.
 2. Pick what to export and adjust settings. Leave *Memory mode* on **Auto**
    unless you know you need manual window sizes. For a folder of frames, set
    *Output FPS* to the rate they were shot at (a video keeps its own rate).
@@ -41,6 +56,25 @@ Open **JustKey** from the application menu, or from the repo folder run:
 **Quick check** renders just the frame on screen with the current settings
 (about 15–30 s, mostly loading the model) so you can judge a setting before a
 full render. A first-frame hint is only used when that frame is frame 1.
+
+**Exclude brush** (above the preview): paint over anything that is not green
+screen, such as lights, stands or the edge of the studio. You paint on one frame
+and the mask counts for every frame of that clip. Painted pixels are always fully
+transparent in the result, at the clip's full size.
+
+- Turn the brush on, then drag on the picture (a click makes a dot). Brush size:
+  the slider, or `[` and `]`. While the brush is on the wipe line stays put;
+  zooming and moving around still work.
+- *Undo* (Ctrl+Z), *Redo* (Ctrl+Shift+Z), and *Reset mask* to clear everything
+  (Undo brings it back).
+- Each clip has its own mask, kept until you close JustKey. A queued render keeps
+  the mask it was queued with.
+- Painting saves render time when it reaches the edges of the picture: only the
+  box around the unpainted area is keyed, so painting away half the picture takes
+  about half the time and less GPU memory. A hole in the middle is cut out too,
+  but doesn't render faster, because the keyer looks at the whole box at once.
+  The text next to the buttons shows how much of the frame still goes to the keyer ("keying 75%").
+- It needs *Processing scale* 1.0.
 
 Preview: Ctrl + mouse wheel zooms at the mouse, hold the mouse wheel and drag to
 move around, zoom all the way out to reset. Scrubbing gets smooth once

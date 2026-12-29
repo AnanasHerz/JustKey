@@ -115,7 +115,7 @@ def test_fg_borrows_matte_and_canvas_shows_checker(viewer, sample, tmp_path):
     shot = c.grab().toImage()
     t = c.target
     x0, y = int(t.left() + t.width() * 0.8), int(t.center().y())
-    reds = [shot.pixelColor(x, y).red() for x in range(x0, x0 + 16)]
+    reds = [shot.pixelColor(x, y).red() for x in range(x0, x0 + 32)]  # one full period of the 16 px squares
     assert all(min(abs(r - 255), abs(r - 204)) <= 4 for r in reds), reds  # white / light grey squares
     assert max(reds) - min(reds) > 40  # both colours, not a flat fill
 
