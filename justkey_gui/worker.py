@@ -171,6 +171,40 @@ def patch_writers(rep: Reporter) -> bool:
         return False
 
 
+def use_prores(rep: Reporter, quality: int) -> None:
+    """With --ffmpeg_codec prores_ks, write the movies as ProRes 4444 .mov (infer.py can only put it in .mp4).
+    The cutout is ProRes in infer.py too; it gets the same quality and an 8-bit alpha (a matte needs no more)."""
+    try:
+        import subprocess
+        from corridorkey import video_io
+        W = video_io.ThreadedVideoWriter
+        orig = W._start  # fails here, not mid-render, if upstream renamed it
+
+        # shortcut: mirrors upstream ThreadedVideoWriter._start with the codec swapped; re-check after upstream merges
+        def _start(self):
+            if self.channels != 4 and self.cfg.codec != "prores_ks":
+                return orig(self)  # H.264/H.265 .mp4, as infer.py writes it
+            video_io.require_ffmpeg(self.cfg.ffmpeg_bin)
+            self.path = str(Path(self.path).with_suffix(".mov"))
+            alpha = self.channels == 4
+            w, h = self.size
+            trc = "iec61966-2-1" if self.color_trc is None else self.color_trc
+            self.proc = subprocess.Popen([
+                self.cfg.ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "error", "-nostats",
+                "-f", "rawvideo", "-pix_fmt", "bgra64le" if alpha else "bgr48le",
+                "-s:v", f"{w}x{h}", "-r", f"{self.fps:.8f}", "-i", "pipe:0", "-an",
+                "-c:v", "prores_ks", "-profile:v", "4", "-qscale:v", str(quality),
+                *(["-alpha_bits", "8", "-pix_fmt", "yuva444p10le"] if alpha else ["-pix_fmt", "yuv444p10le"]),
+                "-threads", str(max(1, self.cfg.threads)),
+                "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", trc,
+                "-movflags", "+write_colr", self.path], stdin=subprocess.PIPE)
+            self.thread.start()
+
+        W._start = _start
+    except Exception as e:  # upstream changed the writer: keep its own codec rather than fail the render
+        rep.emit("log", line=f"[justkey] ProRes output unavailable ({e}); using infer.py's default codec")
+
+
 def classify(e: BaseException, cancelled: bool) -> tuple[str, str]:
     msg = str(e).strip() or type(e).__name__
     low = msg.lower()
@@ -201,7 +235,8 @@ def main() -> int:
         pass
     out = os.fdopen(os.dup(1), "w", encoding="utf-8", buffering=1)
     os.dup2(2, 1)
-    args = [str(a) for a in json.loads(Path(sys.argv[1]).read_text())["argv"]]
+    spec = json.loads(Path(sys.argv[1]).read_text())
+    args = [str(a) for a in spec["argv"]]
     rep = Reporter(out, low_vram="--low_vram" in args)
     tap = sys.stdout = LineTap(rep)
     rep.emit("started", pid=os.getpid())
@@ -219,6 +254,7 @@ def main() -> int:
     signal.signal(signal.SIGTERM, on_term)
     try:
         rep.counting = patch_writers(rep)
+        use_prores(rep, spec.get("prores_quality") or options.BY_DEST["prores_quality"].default)
         script = os.environ.get("JUSTKEY_INFER_SCRIPT") or str(options.INFER_SCRIPT)
         os.chdir(options.REPO_ROOT)
         sys.argv = [script, *args]

@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDoubleSpinBo
                                QPushButton, QScrollArea, QSlider, QSpinBox, QToolButton,
                                QVBoxLayout, QWidget)
 
-from . import options
+from . import gpu, options
 
 # Readable names for choice values (anything missing is shown as-is).
 CHOICE_NAMES = {
@@ -20,6 +20,7 @@ CHOICE_NAMES = {
     "video": "Video", "exr": "EXR", "half": "Half (16-bit)", "float": "Float (32-bit)",
     "auto": "Auto", "manual": "Manual", "begin": "Beginning", "middle": "Middle",
     "random_middle": "Random, near the middle",
+    "prores_ks": "ProRes 4444 (.mov)", "libx264": "H.264 (.mp4)", "libx265": "H.265 (.mp4)",
 }
 MAX_SLIDER_STEPS = 2000  # wider ranges (seed, frame limit, fps) get a spin box only
 
@@ -106,6 +107,7 @@ class SettingsPanel(QWidget):
         self._multi: dict[str, dict[str, QCheckBox]] = {}
         self._quiet = False
         self._auto_out = None  # output_dir value we filled in ourselves
+        self._input_off = options.input_disables(None)  # frame-folder options this input greys out
         self.setAcceptDrops(True)
 
         top = QHBoxLayout()
@@ -230,6 +232,7 @@ class SettingsPanel(QWidget):
             w = QLineEdit() if k == "text" else _PathEdit()
             if o.dest == "input":  # connected first so output_dir is filled before `changed` fires
                 w.textChanged.connect(self._autofill_output)
+                w.textChanged.connect(self._follow_input)
             w.textChanged.connect(self._on_edit)
         w.setToolTip(o.tooltip)
         if k not in ("float", "int"):  # numbers were already laid out by _number
@@ -416,7 +419,7 @@ class SettingsPanel(QWidget):
             return
         vals = self.values()
         for dest, row in self._rows.items():
-            on = options.is_enabled(dest, vals)
+            on = options.is_enabled(dest, vals) and dest not in self._input_off
             row.setEnabled(on)
             self._labels[dest].setEnabled(on)
         self.changed.emit(vals)
@@ -430,6 +433,17 @@ class SettingsPanel(QWidget):
         out.blockSignals(True)  # the input's own change notification covers this edit
         out.setText(self._auto_out)
         out.blockSignals(False)
+
+    def _follow_input(self, text: str):
+        """Grey out the frame-folder options this input doesn't use; show a video's own frame rate."""
+        inp = text.strip()
+        self._input_off = options.input_disables(inp)
+        info = gpu.probe_clip(inp) if inp and Path(inp).is_file() else None
+        if info and info.frames > 1 and info.fps:
+            spin = self._controls["frame_dir_fps"]
+            spin.blockSignals(True)  # the input's own change notification covers this edit
+            spin.setValue(info.fps)
+            spin.blockSignals(False)
 
     def set_warnings(self, warnings: list[str]):
         self._warnings.setText("\n".join(f"• {w}" for w in warnings))

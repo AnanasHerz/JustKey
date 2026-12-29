@@ -39,7 +39,7 @@ def test_defaults_round_trip(panel, sample, out_dir):
     panel.set_values({"input": str(sample), "output_dir": str(out_dir), "not_an_option": 1})
     ref = dict(options.defaults(), input=str(sample), output_dir=str(out_dir))
     assert options.build_argv(panel.values()) == options.build_argv(ref) == [
-        "--input", str(sample), "--output_dir", str(out_dir)]
+        "--input", str(sample), "--output_dir", str(out_dir), "--outputs", "cutout", "--ffmpeg_codec", "prores_ks"]
 
 
 def test_every_option_has_a_control_with_tooltip(panel):
@@ -75,9 +75,14 @@ def test_enabled_when(panel):
     panel.set_values({"memory_mode": "auto"})
     assert not panel.control("hann_stride").isEnabled()
 
-    assert not panel.control("exr_dtype").isEnabled() and panel.control("crf").isEnabled()
+    assert not panel.control("exr_dtype").isEnabled() and panel.control("ffmpeg_threads").isEnabled()
     _pick(panel.control("output_format"), "exr")
-    assert panel.control("exr_dtype").isEnabled() and not panel.control("crf").isEnabled()
+    assert panel.control("exr_dtype").isEnabled() and not panel.control("ffmpeg_threads").isEnabled()
+
+    _pick(panel.control("output_format"), "video")
+    assert not panel.control("crf").isEnabled() and panel.control("prores_quality").isEnabled()  # ProRes default
+    _pick(panel.control("ffmpeg_codec"), "libx265")
+    assert panel.control("crf").isEnabled() and panel.control("pix_fmt").isEnabled()
 
     panel.control("no_carry_hint").setChecked(True)
     assert not panel.control("carry_hint_quality").isEnabled()

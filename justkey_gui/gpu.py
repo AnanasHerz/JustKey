@@ -18,14 +18,13 @@ from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
 
-from .options import BY_DEST, REPO_ROOT, defaults
+from .options import BY_DEST, FRAME_GLOBS, REPO_ROOT, defaults
 
 os.environ.setdefault("OPENCV_IO_ENABLE_OPENEXR", "1")  # before cv2 is imported anywhere
 
 RUNTIME_PY = REPO_ROOT / "corridorkey" / "runtime.py"
 _RUNTIME_NAMES = {"_VRAM_PEAK_GB", "_VRAM_MARGIN_SCALE", "_VRAM_MARGIN_GB", "_interp",
                   "estimate_peak_vram_gb", "select_vram_profile"}
-FRAME_GLOBS = ("*.exr", "*.png", "*.jpg", "*.jpeg")  # same as corridorkey.video_io.frame_paths
 MIN_GPU_MB = 5800  # "6 GB" cards report a little under 6144 MiB
 STAGE2_HEADROOM_GB = 1.5
 

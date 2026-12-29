@@ -34,6 +34,12 @@ NUM_FRAMES = os.environ.get("JUSTKEY_E2E_NUM_FRAMES")
 TIMEOUT = float(os.environ.get("JUSTKEY_E2E_TIMEOUT", "3600"))
 
 
+def _codec(path):
+    return subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                           "stream=codec_name,profile", "-of", "csv=p=0", str(path)],
+                          capture_output=True, text=True).stdout.strip()
+
+
 def _values(sample, name):
     out = TEST_OUT / name
     shutil.rmtree(out, ignore_errors=True)
@@ -57,9 +63,9 @@ def test_default_render(qapp, sample):
     expected = int(NUM_FRAMES) if NUM_FRAMES else 526
     assert job.total_frames == expected and job.done_frames == expected
     out = Path(job.values["output_dir"])
-    for name in ("Sample_alpha.mp4", "Sample_fg.mp4"):
+    for name in ("Sample_cutout.mov",):  # JustKey's default: one ProRes 4444 file with alpha
         path = out / name
-        assert str(path) in job.outputs
+        assert str(path) in job.outputs and _codec(path) == "prores,4444"
         assert path.stat().st_size > 1000  # a 16-frame alpha encodes to only ~10 KB
         cap = cv2.VideoCapture(str(path))
         ok, frame = cap.read()
@@ -102,7 +108,7 @@ def test_quick_check_renders_the_frame_on_screen(qapp, sample, tmp_path):
         assert win.queue.wait_idle(600), "quick check still running after 10 minutes"
         assert job.state == JobState.DONE, f"{job.error}\n{job.error_detail}"
         out = Path(job.values["output_dir"])
-        for name in ("Sample_alpha.mp4", "Sample_fg.mp4"):
+        for name in ("Sample_cutout.mov",):
             cap = cv2.VideoCapture(str(out / name))
             assert int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) == 1, name
             cap.release()

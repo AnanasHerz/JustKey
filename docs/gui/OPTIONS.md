@@ -27,7 +27,7 @@ The GUI mapping lives in `justkey_gui/options.py`; the tables below are generate
 | Memory | **Auto** (default) / Manual | Auto when none of `--hann_chunk`, `--hann_stride`, `--low_vram` is passed: `apply_auto_vram()` picks the largest window that fits free VRAM per clip (`select_vram_profile`, preferring a bigger low-VRAM window over a smaller normal one; falls back to 1-frame low-VRAM). Passing any of the three switches to manual. |
 | Low-VRAM | off / on | `--low_vram`, or chosen by Auto. Staged inference (features cached to `--temp_dir`); exact same result, slower. The `--low_vram_*` knobs apply whenever it is on, including when Auto turns it on. |
 | Hint | none / first frame / full video / both | Which hint paths are set. `--no_carry_hint` makes the hint video authoritative on every frame. |
-| Output format | video / exr | `--output_format`. Video = ffmpeg previews; EXR = unclamped linear sequences (`--exr_dtype`). |
+| Output format | video / exr | `--output_format`. Video = ProRes 4444 `.mov` (JustKey's default `--ffmpeg_codec prores_ks`; the worker writes it as `.mov`, quality from *ProRes quality*) or H.264/H.265 `.mp4`; EXR = unclamped linear sequences (`--exr_dtype`). |
 | Frame range | all / limited | `--num_frames N` (-1 = all) with `--start_mode` and `--seed`. |
 
 ## Outputs written to `--output_dir`
@@ -36,12 +36,12 @@ The GUI mapping lives in `justkey_gui/options.py`; the tables below are generate
 
 | Choice | Video format | EXR format |
 |---|---|---|
-| `alpha` | `<clip>_alpha.mp4` | `<clip>_alpha_exr/` (1 ch) |
-| `fg` (aliases `raw_fg`, `foreground`) | `<clip>_fg.mp4` | `<clip>_fg_exr/` (3 ch) |
-| `checker` | `<clip>_checker_comp_despillNNN.mp4` (NNN = despill×100) | `..._exr/` (3 ch) |
+| `alpha` | `<clip>_alpha.mov` (`.mp4` with H.264/H.265) | `<clip>_alpha_exr/` (1 ch) |
+| `fg` (aliases `raw_fg`, `foreground`) | `<clip>_fg.mov` (`.mp4` with H.264/H.265) | `<clip>_fg_exr/` (3 ch) |
+| `checker` | `<clip>_checker_comp_despillNNN.mov` (NNN = despill×100; `.mp4` with H.264/H.265) | `..._exr/` (3 ch) |
 | `cutout` | `<clip>_cutout.mov` (RGBA) | `<clip>_cutout_exr/` (4 ch) |
 
-Always also `<clip>_settings.txt`. Default outputs: `alpha fg`.
+Always also `<clip>_settings.txt`. Default outputs: `alpha fg` in infer.py; JustKey ticks only `cutout` (one ProRes 4444 file with alpha).
 
 ## Constraints and failure behaviour
 
@@ -61,15 +61,17 @@ Sections marked advanced start collapsed. Types: `path` = file or folder (drag-a
 | Flag | Type | Default | Allowed | What it does |
 |---|---|---|---|---|
 | `--input` | path | `—` |  | The green-screen footage to key: a video file, or a folder of image frames (PNG/EXR/...). Drag a file or folder onto this box. |
+| `--frame_dir_fps` | float | `24.0` | 1.0 – 240.0 | Frame rate of the output videos. A video input keeps its own frame rate (shown here, greyed out); for a folder of images, enter the rate the frames were shot at. |
 | `--output_dir` | dir | `—` |  | Where the keyed results are written. Filled in automatically next to the input clip. |
-| `--output_format` | choice | `video` | `video` / `exr` | Video: quick-to-review encoded movies (display-referred, clipped to 0-1). EXR: full-quality scene-linear OpenEXR image sequences for compositing. |
+| `--output_format` | choice | `video` | `video` / `exr` | Video: ProRes 4444 .mov movies (display-referred, clipped to 0-1). EXR: full-quality scene-linear OpenEXR image sequences for compositing. |
 | `--exr_dtype` | choice | `half` | `half` / `float` | Half (16-bit float) is smaller and enough for almost everything; Float (32-bit) keeps maximum precision. |
+| `--frame_dir_linear` | bool | `False` |  | For a folder of EXR frames: treat them as scene-linear (typical for EXR plates, keeps values above 1.0) instead of display/sRGB. Only available when the input is an EXR folder. |
 
 ### What to export
 
 | Flag | Type | Default | Allowed | What it does |
 |---|---|---|---|---|
-| `--outputs` | multi | `('alpha', 'fg')` | `alpha` / `fg` / `checker` / `cutout` | Which results to write. Alpha: the black-and-white matte. Foreground: the un-premultiplied color plate. Checker: a despilled preview over a checkerboard. Cutout: color + alpha in one file (RGBA). |
+| `--outputs` | multi | `('alpha', 'fg')` (JustKey: `('cutout',)`) | `alpha` / `fg` / `checker` / `cutout` | Which results to write. Alpha: the black-and-white matte. Foreground: the un-premultiplied color plate. Checker: a despilled preview over a checkerboard. Cutout: color + alpha in one file (RGBA). |
 | `--cutout_linear` | bool | `False` |  | Write the cutout as straight linear RGB (for VFX linear pipelines) instead of straight sRGB. Only affects the Cutout output. |
 
 ### Hints (guide mattes)
@@ -112,8 +114,6 @@ Sections marked advanced start collapsed. Types: `path` = file or folder (drag-a
 
 | Flag | Type | Default | Allowed | What it does |
 |---|---|---|---|---|
-| `--frame_dir_linear` | bool | `False` |  | For image-sequence input: treat frames as scene-linear (typical for EXR plates) instead of display/sRGB (typical for PNG/JPG). |
-| `--frame_dir_fps` | float | `24.0` | 1.0 – 240.0 | Frame rate used for output videos when the input is a folder of images. |
 | `--linear_brightness` | float | `1.0` | 0.0 – 4.0 | Brightness multiplier applied to video input in linear light before keying. 1.0 = unchanged. |
 | `--linear_contrast` | float | `1.0` | 0.0 – 4.0 | Contrast applied to video input in linear light before keying. 1.0 = unchanged. |
 | `--linear_contrast_pivot` | float | `0.18` | 0.001 – 1.0 | The linear grey level that contrast pivots around. 0.18 = mid grey. |
@@ -122,8 +122,9 @@ Sections marked advanced start collapsed. Types: `path` = file or folder (drag-a
 
 | Flag | Type | Default | Allowed | What it does |
 |---|---|---|---|---|
-| `--ffmpeg_codec` | edit_choice | `libx264` | `libx264` / `libx265` | ffmpeg video encoder for the preview movies. |
-| `--crf` | int | `12` | 0 – 51 | Lower = better quality and bigger files. 12 is visually lossless; 18-23 is typical. |
+| `--ffmpeg_codec` | choice | `libx264` (JustKey: `prores_ks`) | `prores_ks` / `libx264` / `libx265` | ProRes 4444 .mov: opens in the free DaVinci Resolve on Linux. H.264/H.265 .mp4: much smaller, but the free Resolve on Linux can't read them. The Cutout is always ProRes 4444. |
+| *(GUI only)* | int | `4` | 1 – 32 | Lower = better quality and bigger files. 4 keeps the key looking like the source at about a third of ffmpeg's default ProRes size; 8 is smaller still. Used by every ProRes movie. |
+| `--crf` | int | `12` | 0 – 51 | H.264/H.265 only. Lower = better quality and bigger files. 12 is visually lossless; 18-23 is typical. |
 | `--preset` | choice | `medium` | `ultrafast` / `superfast` / `veryfast` / `faster` / `fast` / `medium` / `slow` / `slower` / `veryslow` / `placebo` | Slower presets make smaller files at the same quality. |
 | `--pix_fmt` | edit_choice | `yuv444p10le` | `yuv444p10le` / `yuv444p` / `yuv422p10le` / `yuv420p10le` / `yuv420p` | yuv444p10le = 10-bit full colour (default). yuv444p = 8-bit for older players. yuv420p = widest compatibility. |
 | `--bitrate` | text | `—` |  | Optional target bitrate such as 50M. Leave empty to use the quality (CRF) setting. |

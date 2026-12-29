@@ -70,7 +70,7 @@ def test_build_argv_parses_with_real_parser(cli_actions, sample):
     # Defaults must leave the parser's defaults (so auto VRAM stays on).
     d = options.defaults()
     d.update(input=str(sample), output_dir="out")
-    assert options.build_argv(d) == ["--input", str(sample), "--output_dir", "out"]
+    assert options.build_argv(d) == ["--input", str(sample), "--output_dir", "out", "--outputs", "cutout", "--ffmpeg_codec", "prores_ks"]  # JustKey picks
     ns = p.parse_args(options.build_argv(d))
     assert ns.hann_chunk is None and ns.hann_stride is None and not ns.low_vram
 

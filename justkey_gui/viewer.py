@@ -123,7 +123,7 @@ class _Source:
                 cap.release()
                 self.error = f"Can't open {self.name} as a video."
         self.alpha = None  # a foreground output borrows its transparency from the matte rendered next to it
-        m = re.fullmatch(r"(.+)_fg(\.mp4|_exr)", self.name)
+        m = re.fullmatch(r"(.+)_fg(\.mov|\.mp4|_exr)", self.name)
         if m and not self.error and (a := p.with_name(f"{m[1]}_alpha{m[2]}")).exists():
             matte = _Source(str(a), proxies=False)
             self.alpha = None if matte.error else matte

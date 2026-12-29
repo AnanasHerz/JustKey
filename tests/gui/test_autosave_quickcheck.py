@@ -113,3 +113,47 @@ def test_quick_check_queues_one_frame_and_shows_it_on_that_frame(qapp, tmp_path,
         assert newer.values["quick_frame"] == 100 and win._last_quick is newer
     finally:
         win.close()
+
+
+def test_frame_folder_options_are_only_editable_when_they_apply(qapp, tmp_path, sample):
+    p = SettingsPanel(presets_dir=tmp_path / "presets")
+    group = [o.dest for o in options.OPTIONS if o.group == "input"]
+    assert group[:2] == ["input", "frame_dir_fps"] and options.BY_DEST["frame_dir_fps"].label == "Output FPS"
+    assert group[group.index("exr_dtype") + 1] == "frame_dir_linear"  # right under EXR precision
+    spin, linear = p.control("frame_dir_fps"), p.control("frame_dir_linear")
+    assert not spin.isEnabled() and not linear.isEnabled()  # no clip yet
+
+    cap = cv2.VideoCapture(str(sample))
+    frames = [cap.read()[1] for _ in range(2)]
+    cap.release()
+    many, one = tmp_path / "many", tmp_path / "one"
+    many.mkdir(), one.mkdir()
+    for i, f in enumerate(frames):
+        cv2.imwrite(str(many / f"f{i:04d}.png"), f)
+    cv2.imwrite(str(one / "f0000.png"), frames[0])
+
+    p.set_values({"input": str(many)})
+    assert spin.isEnabled() and not linear.isEnabled()  # PNGs are never linear
+    linear.setChecked(True)  # e.g. left on from an EXR job: must not reach infer.py
+    assert "--frame_dir_linear" not in options.build_argv(p.values())
+    spin.setValue(59.94)  # the user types the rate of their frames
+    assert p.values()["frame_dir_fps"] == 59.94
+    assert options.build_argv(p.values())[2:4] == ["--frame_dir_fps", "59.94"]
+
+    p.set_values({"input": str(sample)})  # a video brings its own rate
+    fps = cv2.VideoCapture(str(sample)).get(cv2.CAP_PROP_FPS)
+    assert not spin.isEnabled() and abs(spin.value() - fps) < 1e-3
+    assert "--frame_dir_fps" not in options.build_argv(p.values())  # infer.py reads the video's own
+
+    for single in (one, one / "f0000.png"):  # one image: nothing to time
+        p.set_values({"input": str(single)})
+        assert not spin.isEnabled() and not linear.isEnabled()
+
+    exr = tmp_path / "exr"
+    exr.mkdir()
+    for i in range(2):
+        (exr / f"f{i:04d}.exr").touch()  # only the names matter for the greying
+    p.set_values({"input": str(exr)})
+    assert spin.isEnabled() and linear.isEnabled()
+    assert "--frame_dir_linear" in options.build_argv(p.values())
+    p.deleteLater()

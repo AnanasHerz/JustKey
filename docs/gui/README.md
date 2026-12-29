@@ -33,7 +33,8 @@ Open **JustKey** from the application menu, or from the repo folder run:
 
 1. Drop a clip (video file or folder of frames) onto the window.
 2. Pick what to export and adjust settings. Leave *Memory mode* on **Auto**
-   unless you know you need manual window sizes.
+   unless you know you need manual window sizes. For a folder of frames, set
+   *Output FPS* to the rate they were shot at (a video keeps its own rate).
 3. Click **Render** (Ctrl+R) to add the clip to the render queue; it starts right away when Auto-start is on. Drop several clips at once to queue them all with the same settings.
 4. Check the result in the preview; drag the before/after border to compare.
 
@@ -48,7 +49,10 @@ sharpens to full quality. **Debug** (top right of the preview) shows any raw cli
 next to any earlier render, as if that render had just finished.
 
 Results go to a `<clip>_JustKey` folder next to the clip unless you choose
-another output folder, together with `<clip>_settings.txt`. Your settings are
+another output folder, together with `<clip>_settings.txt`. By default that's one
+`<clip>_cutout.mov`: ProRes 4444 with transparency, which the free DaVinci Resolve
+on Linux opens (set its Alpha Mode to Straight if edges look off). Codec and
+*ProRes quality* are under Video Encoding. Your settings are
 saved automatically in `~/.config/justkey/settings.json`; presets live in
 `~/.config/justkey/presets`.
 

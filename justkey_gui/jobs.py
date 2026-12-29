@@ -106,7 +106,7 @@ class JobQueue(QObject):
         if job is None:
             return
         path = Path(self._tmp.name) / f"job_{job.id}.json"
-        path.write_text(json.dumps({"argv": job.argv}))
+        path.write_text(json.dumps({"argv": job.argv, "prores_quality": job.values.get("prores_quality")}))
         proc = QProcess(self)
         proc.setProgram(self.python)
         proc.setArguments(["-m", "justkey_gui.worker", str(path)])

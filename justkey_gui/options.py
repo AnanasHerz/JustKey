@@ -42,7 +42,7 @@ class Option:
     label: str
     tooltip: str
     default: object = None       # infer.py default (None = flag omitted)
-    ui_default: object = None    # initial control value when default is None
+    ui_default: object = None    # JustKey's initial control value, when it differs from infer.py's
     minimum: float | None = None
     maximum: float | None = None
     step: float | None = None
@@ -60,11 +60,12 @@ class Option:
 
     @property
     def initial(self):
-        return self.ui_default if self.default is None and self.ui_default is not None else self.default
+        return self.default if self.ui_default is None else self.ui_default
 
 
 _MANUAL = (("memory_mode", "manual"),)
 _VIDEO = (("output_format", "video"),)
+_X26X = (("output_format", "video"), ("ffmpeg_codec", ("libx264", "libx265")))
 
 OPTIONS: list[Option] = [
     # --- Input & Output -------------------------------------------------
@@ -73,23 +74,31 @@ OPTIONS: list[Option] = [
            "(PNG/EXR/...). Drag a file or folder onto this box.",
            default=None, required=True,
            file_filter="Video (*.mov *.mp4 *.mkv *.avi *.mxf *.webm);;All files (*)"),
+    Option("frame_dir_fps", "float", "input", "Output FPS",
+           "Frame rate of the output videos. A video input keeps its own frame rate (shown here, greyed "
+           "out); for a folder of images, enter the rate the frames were shot at.",
+           default=24.0, minimum=1.0, maximum=240.0, step=0.001, decimals=3),
     Option("output_dir", "dir", "input", "Output folder",
            "Where the keyed results are written. Filled in automatically next to the input clip.",
            default=None, required=True),
     Option("output_format", "choice", "input", "Output format",
-           "Video: quick-to-review encoded movies (display-referred, clipped to 0-1). "
+           "Video: ProRes 4444 .mov movies (display-referred, clipped to 0-1). "
            "EXR: full-quality scene-linear OpenEXR image sequences for compositing.",
            default="video", choices=("video", "exr")),
     Option("exr_dtype", "choice", "input", "EXR precision",
            "Half (16-bit float) is smaller and enough for almost everything; "
            "Float (32-bit) keeps maximum precision.",
            default="half", choices=("half", "float"), enabled_when=(("output_format", "exr"),)),
+    Option("frame_dir_linear", "bool", "input", "Frame folder is linear",
+           "For a folder of EXR frames: treat them as scene-linear (typical for EXR plates, keeps "
+           "values above 1.0) instead of display/sRGB. Only available when the input is an EXR folder.",
+           default=False),
     # --- Outputs --------------------------------------------------------
     Option("outputs", "multi", "outputs", "Outputs",
            "Which results to write. Alpha: the black-and-white matte. Foreground: the "
            "un-premultiplied color plate. Checker: a despilled preview over a checkerboard. "
            "Cutout: color + alpha in one file (RGBA).",
-           default=("alpha", "fg"), choices=("alpha", "fg", "checker", "cutout")),
+           default=("alpha", "fg"), ui_default=("cutout",), choices=("alpha", "fg", "checker", "cutout")),
     Option("cutout_linear", "bool", "outputs", "Cutout in linear color",
            "Write the cutout as straight linear RGB (for VFX linear pipelines) instead of "
            "straight sRGB. Only affects the Cutout output.",
@@ -161,13 +170,6 @@ OPTIONS: list[Option] = [
            default=0, minimum=0, maximum=2_147_483_647,
            enabled_when=(("start_mode", "random_middle"),)),
     # --- Input color ----------------------------------------------------
-    Option("frame_dir_linear", "bool", "input_color", "Frame folder is linear",
-           "For image-sequence input: treat frames as scene-linear (typical for EXR plates) "
-           "instead of display/sRGB (typical for PNG/JPG).",
-           default=False),
-    Option("frame_dir_fps", "float", "input_color", "Frame folder FPS",
-           "Frame rate used for output videos when the input is a folder of images.",
-           default=24.0, minimum=1.0, maximum=240.0, step=0.001, decimals=3),
     Option("linear_brightness", "float", "input_color", "Input brightness",
            "Brightness multiplier applied to video input in linear light before keying. 1.0 = unchanged.",
            default=1.0, minimum=0.0, maximum=4.0, step=0.05),
@@ -178,27 +180,32 @@ OPTIONS: list[Option] = [
            "The linear grey level that contrast pivots around. 0.18 = mid grey.",
            default=0.18, minimum=0.001, maximum=1.0, step=0.01, decimals=3),
     # --- Encoding -------------------------------------------------------
-    Option("ffmpeg_codec", "edit_choice", "encoding", "Codec",
-           "ffmpeg video encoder for the preview movies.",
-           default="libx264", choices=("libx264", "libx265"),  # outputs are .mp4: no prores/ffv1
+    Option("ffmpeg_codec", "choice", "encoding", "Codec",
+           "ProRes 4444 .mov: opens in the free DaVinci Resolve on Linux. H.264/H.265 .mp4: much "
+           "smaller, but the free Resolve on Linux can't read them. The Cutout is always ProRes 4444.",
+           default="libx264", ui_default="prores_ks", choices=("prores_ks", "libx264", "libx265"),
            enabled_when=_VIDEO),
+    Option("prores_quality", "int", "encoding", "ProRes quality",
+           "Lower = better quality and bigger files. 4 keeps the key looking like the source at about a "
+           "third of ffmpeg's default ProRes size; 8 is smaller still. Used by every ProRes movie.",
+           default=4, minimum=1, maximum=32, gui_only=True, enabled_when=_VIDEO),
     Option("crf", "int", "encoding", "Quality (CRF)",
-           "Lower = better quality and bigger files. 12 is visually lossless; 18-23 is typical.",
-           default=12, minimum=0, maximum=51, enabled_when=_VIDEO),
+           "H.264/H.265 only. Lower = better quality and bigger files. 12 is visually lossless; 18-23 is typical.",
+           default=12, minimum=0, maximum=51, enabled_when=_X26X),
     Option("preset", "choice", "encoding", "Encoder speed",
            "Slower presets make smaller files at the same quality.",
            default="medium", choices=("ultrafast", "superfast", "veryfast", "faster", "fast",
                                       "medium", "slow", "slower", "veryslow", "placebo"),
-           enabled_when=_VIDEO),
+           enabled_when=_X26X),
     Option("pix_fmt", "edit_choice", "encoding", "Pixel format",
            "yuv444p10le = 10-bit full colour (default). yuv444p = 8-bit for older players. "
            "yuv420p = widest compatibility.",
            default="yuv444p10le",
            choices=("yuv444p10le", "yuv444p", "yuv422p10le", "yuv420p10le", "yuv420p"),
-           enabled_when=_VIDEO),
+           enabled_when=_X26X),
     Option("bitrate", "text", "encoding", "Bitrate",
            "Optional target bitrate such as 50M. Leave empty to use the quality (CRF) setting.",
-           default=None, enabled_when=_VIDEO),
+           default=None, enabled_when=_X26X),
     Option("ffmpeg_threads", "int", "encoding", "Encoder threads",
            "CPU threads per ffmpeg encoder.",
            default=2, minimum=1, maximum=64, enabled_when=_VIDEO),
@@ -236,7 +243,7 @@ assert all(o.kind in KINDS for o in OPTIONS)
 assert {o.group for o in OPTIONS} <= {g for g, _, _ in GROUPS}
 MEMORY_MANUAL_ONLY = ("hann_chunk", "hann_stride", "low_vram")
 # Settings that belong to one clip and are not saved in presets.
-PER_CLIP = ("input", "output_dir", "hint_first_frame", "hint_video")
+PER_CLIP = ("input", "frame_dir_fps", "output_dir", "hint_first_frame", "hint_video")
 
 # Quick picks carried over from run_interactive.py.
 HANN_PRESETS = {"High (48/24)": (48, 24), "Medium (24/12)": (24, 12),
@@ -249,8 +256,27 @@ def defaults() -> dict:
     return {o.dest: (list(o.initial) if isinstance(o.initial, tuple) else o.initial) for o in OPTIONS}
 
 
+FRAME_GLOBS = ("*.exr", "*.png", "*.jpg", "*.jpeg")  # same as corridorkey.video_io.frame_paths
+FOLDER_ONLY = ("frame_dir_fps", "frame_dir_linear")
+
+
+def input_disables(inp: str | None) -> set[str]:
+    """Frame-folder options that don't apply to this input: shown greyed out, left off the command line."""
+    p = Path(inp) if inp else None
+    if not (p and p.is_dir()):
+        return set(FOLDER_ONLY)
+    frames = [f for g in FRAME_GLOBS for f in p.glob(g)]
+    off = set()
+    if len(frames) < 2:
+        off.add("frame_dir_fps")  # one image has no frame rate
+    if not any(f.suffix == ".exr" for f in frames):
+        off.add("frame_dir_linear")  # PNG/JPG are read as 8-bit display images
+    return off
+
+
 def is_enabled(dest: str, values: dict) -> bool:
-    return all(values.get(k) == v for k, v in BY_DEST[dest].enabled_when)
+    return all(values.get(k) in v if isinstance(v, tuple) else values.get(k) == v
+               for k, v in BY_DEST[dest].enabled_when)
 
 
 def _empty(v) -> bool:
@@ -295,6 +321,8 @@ def build_argv(values: dict) -> list[str]:
             continue
         if o.dest in MEMORY_MANUAL_ONLY and not manual:
             continue
+        if o.dest in FOLDER_ONLY and o.dest in input_disables(values.get("input")):
+            continue  # greyed out for this input: a video keeps its own rate, PNGs are never linear
         v = values.get(o.dest, o.initial)
         if o.kind == "multi":
             v = sorted(v or ())
@@ -327,7 +355,10 @@ def markdown_rows(group: str) -> list[str]:
             rng = f"{o.minimum} – {o.maximum}"
         default = o.default if o.default is not None else (f"auto (UI: {o.ui_default})" if o.ui_default is not None else "—")
         flag = f"`{o.flag}`" if o.flag else "*(GUI only)*"
-        rows.append(f"| {flag} | {o.kind} | `{default}` | {rng} | {o.tooltip} |")
+        cell = f"`{default}`"
+        if o.ui_default is not None and o.default is not None:
+            cell += f" (JustKey: `{o.ui_default}`)"
+        rows.append(f"| {flag} | {o.kind} | {cell} | {rng} | {o.tooltip} |")
     return rows
 
 

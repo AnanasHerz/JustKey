@@ -65,5 +65,29 @@ def test_bad_presets_are_reported_not_half_applied(qapp, tmp_path):
 
 
 def test_codec_choices_fit_mp4_and_threads_min():
-    assert set(options.BY_DEST["ffmpeg_codec"].choices) <= {"libx264", "libx265"}
+    assert set(options.BY_DEST["ffmpeg_codec"].choices) <= {"prores_ks", "libx264", "libx265"}  # worker: prores -> .mov
     assert options.BY_DEST["ffmpeg_threads"].minimum == 1
+
+
+def test_worker_writes_prores_movies_as_mov(tmp_path, monkeypatch):
+    import subprocess
+    import numpy as np
+    from corridorkey import video_io
+    from justkey_gui.worker import use_prores
+    monkeypatch.setattr(video_io.ThreadedVideoWriter, "_start", video_io.ThreadedVideoWriter._start)  # undone after
+    use_prores(None, 4)  # a Reporter is only needed if patching fails
+    expect = {  # (name, channels, codec) -> what lands on disk
+        ("Clip_fg.mp4", 3, "prores_ks"): ("Clip_fg.mov", "prores,4444,yuv444p12le,3"),
+        ("Clip_cutout.mov", 4, "libx264"): ("Clip_cutout.mov", "prores,4444,yuva444p12le,3"),  # always ProRes
+        ("Clip_alpha.mp4", 3, "libx264"): ("Clip_alpha.mp4", "h264,High 4:4:4 Predictive,yuv444p10le,3"),
+    }
+    for (name, channels, codec), (out, want) in expect.items():
+        w = video_io.ThreadedVideoWriter(str(tmp_path / name), 59.94, (64, 32), video_io.WriterConfig(codec=codec),
+                                         channels=channels)
+        w.write_many(np.full((3, 32, 64, channels), 30000, np.uint16))
+        w.release()
+        probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-count_frames", "-show_entries",
+                                "stream=codec_name,profile,pix_fmt,nb_read_frames", "-of", "csv=p=0",
+                                str(tmp_path / out)], capture_output=True, text=True).stdout.strip()
+        assert probe == want, (name, probe)
+    assert not (tmp_path / "Clip_fg.mp4").exists()
