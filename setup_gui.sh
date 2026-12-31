@@ -7,7 +7,7 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PY="$REPO/venv/bin/python"
 APPS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 DESKTOP_FILE="$APPS_DIR/justkey.desktop"
-ICON="$REPO/justkey_gui/assets/justkey.svg"
+ICON="$REPO/justkey_gui/assets/justkey.png"
 TORCH_CMD=(pip install torch --index-url https://download.pytorch.org/whl/cu128)
 
 SKIP_WEIGHTS=0 NO_DESKTOP=0 CHECK_ONLY=0 UNINSTALL_DESKTOP=0

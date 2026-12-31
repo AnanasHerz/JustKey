@@ -21,7 +21,7 @@ from .settings_panel import SettingsPanel
 from .viewer import IMAGE_EXTS, Viewer
 from .worker import clip_name  # mirrors infer.py's output naming
 
-ICON = Path(__file__).with_name("assets") / "justkey.svg"
+ICON = Path(__file__).with_name("assets") / "justkey.png"
 
 
 def _xdg(var: str, fallback: str) -> Path:

@@ -29,6 +29,7 @@ tmp/
 *.mp4
 *.exr
 *.png
+!justkey_gui/assets/*.png
 *.jpg
 *.jpeg
 *.f16
